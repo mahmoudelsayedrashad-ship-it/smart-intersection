@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Smart Intersection Controller</title>
+<meta name="claude:search" content="Interactive simulation of a traffic intersection with ambulance priority. Send ambulances or pedestrians and watch the state machine, timing diagram and safety check.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#000;--card:#000;--ink:#f2f2f2;--mute:#85878f;--line:#26272c;--acc:#ffb000;--red:#ff3b45;--ok:#2fd576;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}body{margin:0;background:#000;color:var(--ink);font:15px/1.6 Barlow,"Segoe UI",sans-serif}
+main{max-width:1240px;margin:auto;padding:20px}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:12px;border-bottom:3px solid var(--acc);padding-bottom:8px}
+h1{margin:0;font:700 34px "Barlow Condensed",sans-serif}h2{font:600 17px "Barlow Condensed",sans-serif;color:var(--mute);margin:18px 0 6px}
+#status{font:700 26px "Barlow Condensed",sans-serif;color:var(--acc)}#alarm{color:var(--red);font-weight:700;min-height:24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:32px;margin-top:8px}.grid>div{min-width:0}
+canvas,svg{width:100%;height:auto;display:block}#road{border:1px solid var(--line)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{font:600 15px Barlow,sans-serif;background:#111215;color:var(--ink);border:1px solid #383a41;border-radius:4px;padding:8px 16px;cursor:pointer}
+button:hover{border-color:var(--ink)}button:focus-visible{outline:2px solid var(--acc)}
+.amb{border-left:4px solid var(--red)}button.on{background:var(--red);border-color:var(--red)}
+.ltr{font:13px/1.8 Consolas,monospace;color:#b9bbc2}#log{height:120px;overflow:auto;white-space:pre}
+table{width:100%;border-collapse:collapse}td{border-top:1px solid var(--line);padding:5px 8px 5px 0}.wide{overflow-x:auto}
+</style></head><body><main>
+<header><h1>Smart Intersection Controller</h1><div id="status"></div></header>
+<div id="alarm" aria-live="assertive"></div>
+<div class="grid"><div>
+<canvas id="road" width="400" height="400" aria-label="intersection"></canvas>
+<div class="btns"><button class="amb" id="bNS">Ambulance north</button><button class="amb" id="bEW">Ambulance west</button><button class="amb" id="bBoth">Both</button><button id="bPed">Pedestrian</button></div>
+<div class="btns"><button id="bPause">Pause</button><button id="bSpeed">Speed ×1</button><button id="bReset">Reset</button><button id="bBad">Unsafe design</button></div>
+</div><div>
+<h2>State machine</h2><svg id="fsm" viewBox="0 0 440 260"></svg><div class="ltr" id="vars"></div>
+<h2>Timing diagram, last 40 s</h2><canvas id="time" width="520" height="230"></canvas>
+<h2>Transitions</h2><div class="ltr" id="log"></div>
+</div></div>
+<div class="btns"><button id="bCheck">Run safety check</button></div><p id="result" aria-live="polite"></p>
+<h2>Model</h2><div class="ltr wide">
+States = {NS_G, NS_Y, RED, EW_G, EW_Y, WALK} &nbsp; Variables: x (clock, ẋ = 1), d ∈ {NS, EW}, ped ∈ {0,1}<br>
+Inputs = {ambNS, ambEW, button} (pure) &nbsp; initialState = RED, x := 0, d := NS, ped := 0<br>
+(s(n+1), y(n)) = update(s(n), input(n)) &nbsp; o = the other direction
+</div><div class="wide"><table class="ltr">
+<tr><td>d_G → d_Y</td><td>¬amb_d ∧ (amb_o ∨ x ≥ 15) / x := 0</td></tr>
+<tr><td>d_Y → RED</td><td>x ≥ 3 / x := 0, d := o</td></tr>
+<tr><td>RED → NS_G</td><td>x ≥ 2 ∧ ambNS / x := 0, d := NS</td></tr>
+<tr><td>RED → EW_G</td><td>x ≥ 2 ∧ ¬ambNS ∧ ambEW / x := 0, d := EW</td></tr>
+<tr><td>RED → WALK</td><td>x ≥ 2 ∧ ¬ambNS ∧ ¬ambEW ∧ ped / x := 0, ped := 0</td></tr>
+<tr><td>RED → d_G</td><td>x ≥ 2 ∧ ¬ambNS ∧ ¬ambEW ∧ ¬ped / x := 0</td></tr>
+<tr><td>WALK → RED</td><td>x ≥ 8 / x := 0</td></tr>
+<tr><td>any state</td><td>default: stay; button (outside WALK) sets ped := 1</td></tr>
+</table></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let S,q,cars,t=0,bad=false,hist=[];
+const axis=k=>k%2?'NS':'EW';
+const col={R:'#ff4d55',Y:'#ffc529',G:'#2fd576'};
+function drawRoad(){
+  const c=$('road').getContext('2d'),R=(x,y,w,h,f)=>{c.fillStyle=f;c.fillRect(x,y,w,h)};
+  R(0,0,400,400,'#08090a');R(160,0,80,400,'#1d1e23');R(0,160,400,80,'#1d1e23');
+  const L=S.L;
+  for(let k=0;k<4;k++){
+    c.save();c.translate(200,200);c.rotate(k*Math.PI/2);c.translate(-200,-200);
+    for(let x=0;x<150;x+=28)R(x,199,14,2,'#e8e2c8');
+    R(157,200,3,40,'#fff');
+    for(let y=164;y<240;y+=14)R(144,y,11,7,q.s==='WALK'?'#fff':'#8a949c');
+    R(120,246,36,16,'#10171d');
+    ['R','Y','G'].forEach((n,j)=>{c.beginPath();c.arc(126+j*12,254,5,0,7);c.fillStyle=L[axis(k)]===n?col[n]:'#3a444c';c.fill()});
+    c.restore();
+  }
+  for(const v of cars){
+    c.save();c.translate(200,200);c.rotate(v.k*Math.PI/2);c.translate(-200,-200);
+    R(v.p-14,212,28,17,v.amb?'#fff':['#5aa9e6','#f2a65a','#c9a0ff','#d7dee3'][v.k]);
+    if(v.amb){R(v.p-2,214,4,13,'#e5232b');R(v.p-6,218,12,5,'#e5232b');R(v.p+8,213,4,15,(t*6|0)%2?'#2f7bff':'#ff2f3a')}
+    else R(v.p+5,214,5,13,'#1c2830');
+    c.restore();
+  }
+  if(q.s==='WALK'){c.fillStyle='#fff';for(let j=0;j<3;j++){c.beginPath();c.arc(150,175+j*26+(q.x*3%6),6,0,7);c.fill()}}
+}
+
+const nodes={NS_G:[80,40],NS_Y:[250,40],RED:[165,130],EW_G:[250,220],EW_Y:[80,220],WALK:[360,130]};
+function buildFSM(){
+  let h='<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--mute)"/></marker></defs>';
+  for(const [a,b,off] of [['NS_G','NS_Y',0],['NS_Y','RED',0],['RED','EW_G',0],['EW_G','EW_Y',0],['EW_Y','RED',0],['RED','NS_G',0],['RED','WALK',-7],['WALK','RED',-7]]){
+    const [x,y]=nodes[a],[u,v]=nodes[b],l=Math.hypot(u-x,v-y),dx=(u-x)/l,dy=(v-y)/l,px=-dy*off,py=dx*off;
+    h+=`<line x1="${x+dx*42+px}" y1="${y+dy*24+py}" x2="${u-dx*44+px}" y2="${v-dy*27+py}" stroke="var(--mute)" stroke-width="1.5" marker-end="url(#a)"/>`;
+  }
+  for(const [n,[x,y]] of Object.entries(nodes))h+=`<g id="n${n}"><ellipse cx="${x}" cy="${y}" rx="40" ry="23" fill="var(--card)" stroke="var(--line)" stroke-width="2"/><text x="${x}" y="${y+5}" text-anchor="middle" font-size="14" fill="var(--ink)">${n}</text></g>`;
+  $('fsm').innerHTML=h;
+}
+function drawTime(){
+  const c=$('time').getContext('2d');c.clearRect(0,0,520,270);
+  const ink=getComputedStyle(document.body).color;c.font='13px monospace';c.direction='ltr';
+  const rows=['ambNS','ambEW','ped','light NS','light EW','x(t)'];
+  rows.forEach((n,j)=>{c.fillStyle=ink;c.fillText(n,4,25+j*36)});
+  for(const h of hist){
+    const X=510-(t-h.t)*10.8; if(X<80)continue;
+    [h.a,h.b,h.p].forEach((v,j)=>{c.fillStyle=v?'#e5484d':'#8899a666';c.fillRect(X,v?10+j*36:28+j*36,2,v?20:2)});
+    ['NS','EW'].forEach((k,j)=>{c.fillStyle=col[h.L[k]];c.fillRect(X,116+j*36,2,16)});
+    c.fillStyle=ink;c.fillRect(X,218-Math.min(h.x,20)*2,2,2);
+  }
+}
+const names={NS_G:'North/South green',NS_Y:'North/South yellow',EW_G:'East/West green',EW_Y:'East/West yellow',RED:'All red',WALK:'Pedestrians crossing'};
+function render(){
+  drawRoad();drawTime();
+    $('status').textContent=names[q.s];
+  $('alarm').textContent=S.alarm;
+  $('log').textContent=S.log.join('\n');
+  $('vars').textContent=`s = ${q.s}   x = ${q.x.toFixed(1)}   d = ${q.d}   ped = ${+q.ped}`;
+  for(const n in nodes){const e=$('n'+n).firstChild;e.setAttribute('fill',n===q.s?'var(--acc)':'var(--card)');e.nextSibling.setAttribute('fill',n===q.s?'var(--bg)':'var(--ink)')}
+}
+
+function apply(s){
+  if(s.t<t)hist=[];
+  S=s;({q,cars,t,bad}=s);
+  hist.push({t,a:s.ns,b:s.ew,p:q.ped,L:s.L,x:q.x});
+  while(hist[0].t<t-40)hist.shift();
+  $('bPause').textContent=s.paused?'Resume':'Pause';
+  $('bSpeed').textContent='Speed ×'+s.speed;
+  $('bBad').classList.toggle('on',bad);
+  $('bBad').textContent=bad?'Back to safe design':'Unsafe design';
+  render();
+}
+const get=u=>fetch(u).then(r=>r.json());
+for(const [id,c] of Object.entries({bNS:'ns',bEW:'ew',bBoth:'both',bPed:'ped',bPause:'pause',bSpeed:'speed',bReset:'reset',bBad:'bad'}))
+  $(id).onclick=()=>{$('result').textContent='';get('/cmd?'+c).then(apply)};
+$('bCheck').onclick=async()=>$('result').textContent=await get('/check');
+buildFSM();
+async function poll(){
+  try{apply(await get('/state'))}catch(e){$('alarm').textContent='Server stopped. Run python app.py'}
+  setTimeout(poll,60);
+}
+poll();
+</script></body></html>
