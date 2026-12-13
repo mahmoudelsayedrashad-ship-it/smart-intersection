@@ -27,7 +27,7 @@ table{width:100%;border-collapse:collapse}td{border-top:1px solid var(--line);pa
 <div class="btns"><button class="amb" id="bNS">Ambulance north</button><button class="amb" id="bEW">Ambulance west</button><button class="amb" id="bBoth">Both</button><button id="bPed">Pedestrian</button></div>
 <div class="btns"><button id="bPause">Pause</button><button id="bSpeed">Speed ×1</button><button id="bReset">Reset</button><button id="bBad">Unsafe design</button></div>
 </div><div>
-<h2>State machine</h2><svg id="fsm" viewBox="0 0 440 260"></svg><div class="ltr" id="vars"></div>
+<h2>State machine</h2><svg id="fsm" viewBox="0 0 540 345"></svg><div class="ltr">every transition: x := 0 &nbsp;|&nbsp; entering WALK: ped := 0 &nbsp;|&nbsp; amb = ambNS ∨ ambEW</div><div class="ltr" id="vars"></div>
 <h2>Timing diagram, last 40 s</h2><canvas id="time" width="520" height="230"></canvas>
 <h2>Transitions</h2><div class="ltr" id="log"></div>
 </div></div>
@@ -75,13 +75,23 @@ function drawRoad(){
   if(q.s==='WALK'){c.fillStyle='#fff';for(let j=0;j<3;j++){c.beginPath();c.arc(150,175+j*26+(q.x*3%6),6,0,7);c.fill()}}
 }
 
-const nodes={NS_G:[80,40],NS_Y:[250,40],RED:[165,130],EW_G:[250,220],EW_Y:[80,220],WALK:[360,130]};
+const nodes={NS_G:[90,40],NS_Y:[430,40],RED:[260,170],EW_G:[430,300],EW_Y:[90,300],WALK:[470,170]};
 function buildFSM(){
   let h='<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--mute)"/></marker></defs>';
   for(const [a,b,off] of [['NS_G','NS_Y',0],['NS_Y','RED',0],['RED','EW_G',0],['EW_G','EW_Y',0],['EW_Y','RED',0],['RED','NS_G',0],['RED','WALK',-7],['WALK','RED',-7]]){
     const [x,y]=nodes[a],[u,v]=nodes[b],l=Math.hypot(u-x,v-y),dx=(u-x)/l,dy=(v-y)/l,px=-dy*off,py=dx*off;
     h+=`<line x1="${x+dx*42+px}" y1="${y+dy*24+py}" x2="${u-dx*44+px}" y2="${v-dy*27+py}" stroke="var(--mute)" stroke-width="1.5" marker-end="url(#a)"/>`;
   }
+  h+='<line x1="130" y1="170" x2="218" y2="170" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)"/>';
+  const T=(x,y,s,a='middle')=>h+=`<text x="${x}" y="${y}" text-anchor="${a}" font-size="11" font-family="Consolas,monospace" fill="var(--ink)">${s}</text>`;
+  T(172,162,'x:=0, d:=NS');
+  T(260,30,'¬ambNS ∧ (ambEW ∨ x≥15)');
+  T(260,320,'¬ambEW ∧ (ambNS ∨ x≥15)');
+  T(355,102,'x≥3 / d:=EW','start');
+  T(165,238,'x≥3 / d:=NS','end');
+  T(166,95,'x≥2 ∧ (ambNS ∨','end');T(172,109,'(d=NS ∧ ¬ambEW ∧ ¬ped))','end');
+  T(354,232,'x≥2 ∧ ¬ambNS ∧','start');T(362,246,'(ambEW ∨ (d=EW ∧ ¬ped))','start');
+  T(365,155,'x≥2∧ped∧¬amb');T(365,195,'x≥8');
   for(const [n,[x,y]] of Object.entries(nodes))h+=`<g id="n${n}"><ellipse cx="${x}" cy="${y}" rx="40" ry="23" fill="var(--card)" stroke="var(--line)" stroke-width="2"/><text x="${x}" y="${y+5}" text-anchor="middle" font-size="14" fill="var(--ink)">${n}</text></g>`;
   $('fsm').innerHTML=h;
 }
